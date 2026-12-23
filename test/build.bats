@@ -726,6 +726,45 @@ EOF
     [ "$(grep -c -- '---call claude in todo-api' "$ARGS_LOG")" -eq 2 ]
 }
 
+@test "stop rule: a pause of the build stops it before the next run, and resume waits for it to be lifted" {
+    export MOCK_LOOP=idle
+    run "$ASIMOV_BIN" build --yes --stall 1 spec.md
+    local runs; runs="$(grep -c -- '---call claude in todo-api' "$ARGS_LOG")"
+    "$ASIMOV_BIN" pause "looks wrong"
+    [ -f .asimov-build/pause.yaml ]
+    run "$ASIMOV_BIN" resume
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"looks wrong"* ]]
+    [ "$(grep -c -- '---call claude in todo-api' "$ARGS_LOG")" -eq "$runs" ]
+    "$ASIMOV_BIN" unpause "fine"
+    export MOCK_LOOP=release
+    run "$ASIMOV_BIN" resume
+    [ "$status" -eq 0 ]
+}
+
+@test "stop rule: a pause of one project stops the build" {
+    export MOCK_LOOP=idle
+    run "$ASIMOV_BIN" build --yes --stall 1 spec.md
+    local runs; runs="$(grep -c -- '---call claude in todo-api' "$ARGS_LOG")"
+    (cd todo-api && "$ASIMOV_BIN" pause "not this one")
+    run "$ASIMOV_BIN" resume
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"not this one"* ]]
+    [ "$(grep -c -- '---call claude in todo-api' "$ARGS_LOG")" -eq "$runs" ]
+}
+
+@test "a pause while planning waits is kept through approve" {
+    run "$ASIMOV_BIN" build spec.md
+    "$ASIMOV_BIN" pause "read it first"
+    run "$ASIMOV_BIN" approve
+    [ "$status" -eq 1 ]
+    [ ! -d todo-api ]
+    "$ASIMOV_BIN" unpause "read"
+    export MOCK_LOOP=release
+    run "$ASIMOV_BIN" resume
+    [ "$status" -eq 0 ]
+}
+
 @test "stop rule: loop cap" {
     export MOCK_LOOP=commit
     run "$ASIMOV_BIN" build --yes --max-loops 3 spec.md

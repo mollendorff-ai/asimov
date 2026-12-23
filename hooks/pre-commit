@@ -2,7 +2,7 @@
 # ═══════════════════════════════════════════════════════════════════════════════
 # QUALITY GATE - Universal Auto-Detecting Pre-commit Hook
 # ═══════════════════════════════════════════════════════════════════════════════
-# Version: 2.3.0
+# Version: 2.4.0
 # ═══════════════════════════════════════════════════════════════════════════════
 #
 # ╔═══════════════════════════════════════════════════════════════════════════╗
@@ -37,6 +37,43 @@ echo "════════════════════════�
 echo "  PRE-COMMIT QUALITY GATE"
 echo "════════════════════════════════════════════════════════════════════════════"
 echo ""
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# PAUSE (asimov pause)
+# ═══════════════════════════════════════════════════════════════════════════════
+# While .asimov/pause.yaml is there, in the work tree or in what is staged,
+# only the pause itself can be committed: calling it, lifting it, its record.
+# Such a commit runs no other check, so a failing test never holds up a pause.
+# A pause with an `until` time ends then; one that cannot be read is a pause.
+pause_in_force() {
+    local until
+    until="$(sed -n 's/^until: *"\{0,1\}\([0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9:]\{8\}Z\)"\{0,1\} *$/\1/p' | head -1)"
+    [ -z "$until" ] || [[ "$(date -u +%Y-%m-%dT%H:%M:%SZ)" < "$until" ]]
+}
+if pause_top="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+    staged_files="$(git -C "$pause_top" diff --cached --name-only --no-renames)"
+    other_files="$(printf '%s\n' "$staged_files" | grep -vxE '\.asimov/pauses?\.yaml' || true)"
+    if [ -n "$staged_files" ] && [ -z "$other_files" ]; then
+        echo "✓ Only the pause is committed; no other check runs"
+        exit 0
+    fi
+    paused=""
+    if [ -e "${pause_top}/.asimov/pause.yaml" ]; then
+        pause_in_force < "${pause_top}/.asimov/pause.yaml" && paused="work tree"
+    elif git -C "$pause_top" cat-file -e :.asimov/pause.yaml 2>/dev/null; then
+        git -C "$pause_top" show :.asimov/pause.yaml | pause_in_force && paused="index"
+    fi
+    if [ -n "$staged_files" ] && [ -n "$paused" ]; then
+        echo "❌ PAUSED: this project is paused (.asimov/pause.yaml), so nothing else is committed."
+        if [ "$paused" = "index" ]; then
+            echo "   The file is gone here but its removal is not staged: git add -A .asimov"
+        else
+            sed 's/^/   /' "${pause_top}/.asimov/pause.yaml"
+            echo "   Agents: stop and say so. Lifting a pause is not your decision alone."
+        fi
+        exit 1
+    fi
+fi
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # STAGED SNAPSHOT
@@ -88,7 +125,7 @@ if [ -n "${ASIMOV_LANE:-}" ] && [ -n "${top:-}" ] && [ -f .asimov/project.yaml ]
         echo ""
     elif [ -n "$(yq -r "(.lanes // [])[] | select(.id == \"${ASIMOV_LANE}\") | .id" .asimov/project.yaml 2>/dev/null)" ]; then
         lane_paths="$(yq -r "(.lanes[] | select(.id == \"${ASIMOV_LANE}\") | .owns // [])[], (.shared // [])[]" .asimov/project.yaml 2>/dev/null)"
-        lane_paths="${lane_paths}"$'\n'".asimov/roadmap/"
+        lane_paths="${lane_paths}"$'\n'".asimov/roadmap/"$'\n'".asimov/pause.yaml"$'\n'".asimov/pauses.yaml"$'\n'".asimov/crew/"
         outside=""
         while IFS= read -r staged; do
             [ -n "$staged" ] || continue

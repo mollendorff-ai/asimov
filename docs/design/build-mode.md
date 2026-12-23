@@ -199,6 +199,9 @@ prints the reason when any of these fires:
   quality gate (the counter resets when the gate passes).
 - The agent writes `BLOCKED.md` in the project (the loop prompt tells it to
   do so when it cannot continue, with the reason).
+- A pause (`asimov pause`), of one project or, in the build folder, of the
+  whole build. It is checked before each agent run and before a phase
+  starts; `asimov resume` refuses to go on until it is lifted.
 
 `asimov resume` continues after the owner fixes the cause; caps can be
 raised with the same options.

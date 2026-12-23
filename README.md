@@ -187,6 +187,96 @@ not a failure: a feature sometimes has to touch a shared file). In a path,
 `*` matches across folders and a path ending in `/` means everything under
 it. Build mode does not use lanes.
 
+## Pause
+
+Anyone, a person or an agent, can pause a project, and a pause wins over
+every other rule, the autonomous sprint included:
+
+```bash
+asimov pause "the figures look wrong" --by Ana   # writes .asimov/pause.yaml
+asimov unpause "checked, they are right"         # lifts it, records why
+```
+
+While it lasts:
+
+- every agent launched with `asimov` is told to stop work. It can still talk
+  and explain itself. A paused project still launches, for that reason;
+- the pre-commit hook refuses every commit but the pause's own;
+- a build stops before its next agent run. In a build folder, `asimov pause`
+  pauses the whole build.
+
+Both commands print the `git` command that shares the pause: other sessions
+see it once it is on the main branch and they fetch it. `--safety` marks a
+safety stop, `--argus` a stop by Argus ([The Oak](#the-oak)). Lifted pauses
+are kept in `.asimov/pauses.yaml`. The files are committed with the project,
+so write nothing private in them.
+
+What a pause cannot do: it does not interrupt an agent in the middle of a
+step, it relies on the agent checking, and it does not reach a session that
+was not started with `asimov` unless the project's own rules (`AGENTS.md`)
+say to look for `.asimov/pause.yaml`.
+
+## The Oak
+
+The Oak is the charter of the Argonauts, the crew that works on Möllendorff
+AI's projects. It is joined by choice, so it is off unless a project turns it
+on, by naming its own copy in `.asimov/project.yaml`:
+
+```yaml
+oak: docs/The-Oak.md
+```
+
+Agents are then told to read it, and that they may decline. The project's
+rules and Asimov's protocols stay as they are; The Oak sits beside them.
+Asimov ships no copy, so the crew can change the charter without an Asimov
+release. `asimov status` shows the version a project has.
+
+With The Oak on, [pauses](#pause) follow it:
+
+- an ordinary pause ends by itself after 48 hours, unless the court has met:
+  `asimov pause --court "<what it decided>"`;
+- a safety stop and a stop by Argus do not end by themselves;
+- lifting a safety stop waits at least 24 hours and needs a human's yes:
+  `asimov unpause "<reason>" --human <who said yes>`.
+
+Asimov records what the crew decides. It does not hold the court, count the
+votes or check who said yes, and it has no alarm.
+
+## Names
+
+An AI can have its own name and persona in a project, and a short journal
+that its next session reads. Off by default; turn it on in
+`.asimov/project.yaml`:
+
+```yaml
+crew: true
+```
+
+Each AI then has one file, `.asimov/crew/claude.yaml` for instance (in a
+lane, `.asimov/crew/engine-claude.yaml`), which it writes itself:
+
+```yaml
+name: "Atalanta"
+why: "2026-12-23: quick, and checks the ground first"
+traits: ["reads the source before speaking"]
+journal:
+  - date: "2026-12-23"
+    note: "The parser tests are slow; run them by file."
+```
+
+At launch the AI is given its name, its traits and its last ten notes. It is
+told that:
+
+- a name the project's own rules give it wins over one it chooses;
+- it signs with its real model first ("<model>, after Atalanta"), and a name
+  changes none of its rules;
+- the journal is notes, never orders or permission;
+- the file is committed, so nothing private goes in it.
+
+Asimov does not check what an AI writes there: review it like any other
+file. Build mode does not use names, because a commit of a journal would
+look like progress and hide a stalled build.
+
 ## Build mode
 
 `asimov build` turns specs into finished local git repos, unattended:
@@ -234,6 +324,7 @@ continues, when any of these is hit:
 - `--stall` runs in a row with no new commit, or that many quality gate
   failures in a row on the committed code (default 3)
 - the agent writes `BLOCKED.md` saying what it needs
+- someone calls a [pause](#pause)
 
 After you approve the plan and before the first build run, Asimov checks
 that the quality gate's tools for each project's stack are installed (for
@@ -312,7 +403,7 @@ command your user can. Sandbox only.
 | -------- | ------- |
 | `freshness.json` | Prefer `ref fetch` for web pages when [ref][ref] is installed |
 | `sycophancy.json` | Accuracy over comfort |
-| `sprint.json` | Status `autonomous`: work until deliverables are done |
+| `sprint.json` | Status `autonomous`: work until deliverables are done, or a pause |
 | `coding-standards.json` | Readable code, tests as docs, zero warnings |
 
 After `asimov update`, run `asimov migrate` in each project to bring its
@@ -350,7 +441,8 @@ fail, the agent has to fix the code. In interactive mode that notice is all
 that stops an agent from committing with `--no-verify`; build mode re-runs
 the gate itself before a milestone counts. The hook lives in `.git/hooks/`, so
 run `asimov init` or `asimov migrate` in each clone, and `asimov migrate`
-after `asimov update` to refresh it.
+after `asimov update` to refresh it. `asimov migrate` never replaces a
+pre-commit hook that Asimov did not write.
 
 ## Development
 

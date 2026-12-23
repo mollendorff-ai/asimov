@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+- `asimov pause "<reason>"` pauses a project, and a pause wins over every
+  other rule. Until `asimov unpause "<reason>"` lifts it, agents launched
+  with `asimov` are told to stop work (they can still talk), the pre-commit
+  hook (2.4.0) refuses every commit but the pause's own, and a build stops
+  before its next agent run. The sprint protocol used to say "NEVER stop";
+  it now says to keep going unless there is a pause. The rule is also in the
+  prompt itself, so it reaches a project whose `sprint.json` is edited or
+  older than `asimov migrate` can refresh.
+- `asimov migrate` no longer replaces a pre-commit hook that Asimov did not
+  write. It used to overwrite any hook that differed from its own.
+- The Oak, the crew's charter, can be turned on in a project by naming its
+  own copy: `oak: docs/The-Oak.md` in `.asimov/project.yaml`. Agents are told
+  to read it and that it is joined by choice; the project's rules stay as
+  they are. Pauses then follow it: an ordinary one ends after 48 hours unless
+  the court has met (`asimov pause --court`), and a safety stop waits 24
+  hours and needs a human's yes (`asimov unpause --human`). Off by default.
+- Names: with `crew: true` in `.asimov/project.yaml`, an AI may choose a name
+  and a persona and keep a short journal, in `.asimov/crew/<ai>.yaml`, that
+  its next session is given at launch. A name set by the project's own rules
+  wins, work is signed with the real model first, and build mode does not
+  use names. Off by default.
+- With the new switches off, a project's prompt changes only by the pause
+  rule and the reworded sprint protocol.
+
 ## 3.6.0
 
 - Lanes, for several sessions working on one project at once. A project
