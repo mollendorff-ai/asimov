@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- `asimov pause "<reason>"` pauses a project, and a pause wins over every
+  other rule. Until `asimov unpause "<reason>"` lifts it, agents launched
+  with `asimov` are told to stop work (they can still talk), the pre-commit
+  hook (2.4.0) refuses every commit but the pause's own, and a build stops
+  before its next agent run. The sprint protocol used to say "NEVER stop";
+  it now says to keep going unless there is a pause. The rule is also in the
+  prompt itself, so it reaches a project whose `sprint.json` is edited or
+  older than `asimov migrate` can refresh.
+- `asimov migrate` no longer replaces a pre-commit hook that Asimov did not
+  write. It used to overwrite any hook that differed from its own.
+
 ## 3.6.0
 
 - Lanes, for several sessions working on one project at once. A project

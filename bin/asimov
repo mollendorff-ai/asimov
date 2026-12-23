@@ -199,6 +199,171 @@ lane_context() {
           }'
 }
 
+# ─── Pause ───────────────────────────────────────────────────────────────
+#
+# Anyone, a person or an agent, can call a pause, and it wins over every
+# other rule. It is a flat YAML file, .asimov/pause.yaml (in a build folder,
+# .asimov-build/pause.yaml), so that calling one needs no yq. hooks/pre-commit
+# reads the same file. `until` is there only when the pause ends by itself; a
+# file that cannot be read counts as a pause.
+
+# The folder that holds the pause here, or nothing outside a project
+pause_dir() {
+    if [ -d .asimov ]; then echo .asimov
+    elif [ -d .asimov-build ]; then echo .asimov-build
+    fi
+}
+
+now_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# Seconds since 1970 as a UTC time (GNU date, else BSD date)
+epoch_to_utc() {
+    date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ
+}
+
+# When a pause ends by itself (pause_until file), or nothing if it does not
+pause_until() {
+    sed -n 's/^until: *"\{0,1\}\([0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9:]\{8\}Z\)"\{0,1\} *$/\1/p' "$1" 2>/dev/null | head -1
+}
+
+# Is a pause in force? pause_active folder (.asimov or .asimov-build)
+pause_active() {
+    [ -n "$1" ] && [ -e "$1/pause.yaml" ] || return 1
+    local until
+    until="$(pause_until "$1/pause.yaml")"
+    [ -z "$until" ] || [[ "$(now_utc)" < "$until" ]]
+}
+
+# A field of a pause file; nothing when it is missing or cannot be read
+pause_get() {
+    yq -r ".$2 // \"\"" "$1/pause.yaml" 2>/dev/null || true
+}
+
+# One line about the pause: 'paused by Ana since ... (safety): reason'
+pause_summary() {
+    local kind until
+    kind="$(pause_get "$1" kind)"
+    until="$(pause_until "$1/pause.yaml")"
+    printf 'paused by %s since %s (%s%s): %s\n' "$(pause_get "$1" by)" "$(pause_get "$1" since)" \
+        "${kind:-unreadable pause.yaml}" "${until:+, until ${until}}" "$(pause_get "$1" reason)"
+}
+
+# The pause's part of the system prompt (JSON): the rule, always, and the
+# pause itself when one is in force
+pause_context() {
+    local active=false
+    pause_active .asimov && active=true
+    jq -c -n --argjson active "$active" \
+        --arg reason "$(pause_get .asimov reason)" --arg by "$(pause_get .asimov by)" \
+        --arg kind "$(pause_get .asimov kind)" --arg since "$(pause_get .asimov since)" \
+        --arg until "$(pause_until .asimov/pause.yaml)" '
+        {active: $active}
+        + (if $active then {reason: $reason, by: $by, kind: $kind, since: $since}
+             + (if $until == "" then {} else {until: $until} end) else {} end)
+        + {rule: ("A pause wins over every other rule here, the sprint protocol included. "
+            + "Before each piece of work and before each commit, check for .asimov/pause.yaml, here and, when there is a remote, on the main branch after a fetch. "
+            + "If it is there and its until time, if it has one, has not passed, stop: change nothing, start nothing and commit nothing but the pause itself. You can still talk: explain what you were doing and answer. "
+            + "Never edit, delete or lift a pause on your own decision. "
+            + "Anyone, you included, can call one on work that looks dangerous: asimov pause \"<reason>\", then commit and push the file so that other sessions see it.")}'
+}
+
+# Text as one double-quoted YAML line
+yaml_quote() {
+    local v
+    v="$(printf '%s' "$1" | tr '\000-\037\177' ' ')"
+    v="${v//\\/\\\\}"
+    v="${v//\"/\\\"}"
+    printf '"%s"' "$v"
+}
+
+# Who is calling or lifting a pause, when --by does not say
+pause_caller() {
+    local who
+    who="$(git config user.name 2>/dev/null)" || who=""
+    printf '%s' "${who:-${USER:-unknown}}"
+}
+
+# Move the pause to the record of past ones: pause_archive folder by reason
+pause_archive() {
+    local dir="$1" record="$1/pauses.yaml"
+    [ -f "$record" ] || echo "[]" > "$record"
+    # A pause file that is not YAML is kept in the record as text
+    if ! yq -e 'type == "!!map"' "${dir}/pause.yaml" &>/dev/null; then
+        local text; text="$(cat "${dir}/pause.yaml")"
+        TEXT="$text" yq -n '.unreadable = strenv(TEXT)' > "${dir}/pause.yaml"
+    fi
+    PAUSE="${dir}/pause.yaml" BY="$2" WHY="$3" AT="$(now_utc)" yq -i \
+        '. += [load(strenv(PAUSE)) + {"lifted": strenv(AT), "lifted_by": strenv(BY), "lift_reason": strenv(WHY)}]' "$record"
+    rm -f "${dir}/pause.yaml"
+}
+
+# How to share a pause, or its end, as a commit of those files alone
+pause_share_hint() {
+    [ "$1" = .asimov ] && git rev-parse --git-dir &>/dev/null || return 0
+    local f files=""
+    for f in .asimov/pause.yaml .asimov/pauses.yaml; do
+        if [ -e "$f" ] || git ls-files --error-unmatch "$f" &>/dev/null; then files="${files} ${f}"; fi
+    done
+    echo "Other sessions see this once it is on the main branch and they fetch it. Commit, then push:"
+    echo "  git add -A --${files} && git commit -m \"$2\" --${files}"
+}
+
+cmd_pause() {
+    local kind=ordinary by="" reason="" dir
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --safety) kind=safety; shift ;;
+            --argus)  kind=argus; shift ;;
+            --by)     by="${2:?--by needs a name}"; shift 2 ;;
+            -*)       echo "pause: unknown option $1" >&2; exit 1 ;;
+            *)        reason="${reason:+${reason} }$1"; shift ;;
+        esac
+    done
+    [ -n "$reason" ] || { echo "usage: asimov pause \"<reason>\" [--by <name>] [--safety | --argus]" >&2; exit 1; }
+    dir="$(pause_dir)"
+    [ -n "$dir" ] || { echo "pause: no .asimov/ or build here" >&2; exit 1; }
+    if [ -e "${dir}/pause.yaml" ]; then
+        check_deps
+        if ! pause_active "$dir"; then
+            pause_archive "$dir" asimov "ended by itself"
+        elif [ "$kind" != ordinary ] && [ "$(pause_get "$dir" kind)" = ordinary ]; then
+            pause_archive "$dir" "${by:-$(pause_caller)}" "replaced by a stop that does not end by itself (${kind})"
+        else
+            echo "pause: already $(pause_summary "$dir")" >&2
+            exit 1
+        fi
+    fi
+    {
+        echo "reason: $(yaml_quote "$reason")"
+        echo "by: $(yaml_quote "${by:-$(pause_caller)}")"
+        echo "kind: ${kind}"
+        echo "since: \"$(now_utc)\""
+    } > "${dir}/pause.yaml"
+    echo "Paused (${kind}). Agents stop work, the pre-commit hook refuses commits, builds stop before their next run."
+    echo "To lift it: asimov unpause \"<reason>\""
+    pause_share_hint "$dir" "Pause"
+}
+
+cmd_unpause() {
+    local by="" reason="" dir
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --by)  by="${2:?--by needs a name}"; shift 2 ;;
+            -*)    echo "unpause: unknown option $1" >&2; exit 1 ;;
+            *)     reason="${reason:+${reason} }$1"; shift ;;
+        esac
+    done
+    [ -n "$reason" ] || { echo "usage: asimov unpause \"<reason>\" [--by <name>]" >&2; exit 1; }
+    dir="$(pause_dir)"
+    if [ -z "$dir" ] || [ ! -e "${dir}/pause.yaml" ]; then
+        echo "unpause: no pause here" >&2; exit 1
+    fi
+    check_deps
+    pause_archive "$dir" "${by:-$(pause_caller)}" "$reason"
+    echo "Pause lifted, and recorded in ${dir}/pauses.yaml."
+    pause_share_hint "$dir" "Lift the pause"
+}
+
 # ─── Default global config ───────────────────────────────────────────────
 
 ensure_global_config() {
@@ -280,12 +445,17 @@ build_system_prompt() {
     lane="$(lane_context)"
     [ -n "$lane" ] || lane="null"
 
+    local pause paused=0
+    pause="$(pause_context)"
+    pause_active .asimov && paused=1
+
     # Need at least one thing to inject
-    [ -z "$name" ] && [ -z "$freshness" ] && [ -z "$sycophancy" ] && [ -z "$sprint" ] && [ -z "$coding_standards" ] && [ "$current_sprint" = "null" ] && [ "$lane" = "null" ] && return 0
+    [ -z "$name" ] && [ -z "$freshness" ] && [ -z "$sycophancy" ] && [ -z "$sprint" ] && [ -z "$coding_standards" ] && [ "$current_sprint" = "null" ] && [ "$lane" = "null" ] && [ "$paused" -eq 0 ] && return 0
 
     jq -c -n \
         --argjson current_sprint "$current_sprint" \
         --argjson lane "$lane" \
+        --argjson pause "$pause" \
         --arg name "$name" \
         --arg type "$type" \
         --arg description "$description" \
@@ -295,7 +465,7 @@ build_system_prompt() {
         --arg sycophancy "$sycophancy" \
         --arg sprint "$sprint" \
         --arg coding_standards "$coding_standards" \
-        '{project:{name:$name,type:$type,description:$description,stack:$stack,conventions:$conventions},protocols:{freshness:$freshness,sycophancy:$sycophancy,sprint:$sprint,coding_standards:$coding_standards}}
+        '{project:{name:$name,type:$type,description:$description,stack:$stack,conventions:$conventions},protocols:{freshness:$freshness,sycophancy:$sycophancy,sprint:$sprint,coding_standards:$coding_standards},pause:$pause}
          + (if $lane == null then {} else {lane:$lane} end)
          + (if $current_sprint == null then {} else {current_sprint:$current_sprint} end)'
 }
@@ -433,6 +603,12 @@ launch_ai() {
     local sys_prompt
     sys_prompt=$(build_system_prompt)
 
+    # A paused project still launches: the agent can talk, not work
+    if pause_active .asimov; then
+        echo "This project is $(pause_summary .asimov)"
+        echo "The agent is told to talk but do no work. To lift it: asimov unpause \"<reason>\""
+    fi
+
     # The current sprint is part of the prompt (see build_system_prompt), so
     # no turn is spent reading the roadmap; print what the agent was told.
     sprint_summary
@@ -466,6 +642,7 @@ build_first_message() {
     if [ -n "$sys_prompt" ]; then
         local lead="Follow these project rules for the whole session"
         case "$sys_prompt" in
+            *'"pause":{"active":true'*) lead="${lead}, and do no work until the pause in them is lifted" ;;
             *'"current_sprint"'*) lead="${lead}, and start on the current sprint in them" ;;
         esac
         msg="${lead} (JSON): ${sys_prompt}"
@@ -606,7 +783,8 @@ protocol_old_hashes() {
     case "$1" in
         freshness.json) echo 7ef3b77bdf63711dd89487d40a3d662aed63bc1817aec7a8fe62c0bca135ab10 ;;
         sprint.json)    echo 21223217d54c38146d07fa2af728122d3105a627f22e029e2175d4cc56d7b9ad \
-                             55ac9e17ada03bf8bb08fb18679c6d846816f7b95e5e730eba90845dc67c7ac8 ;;
+                             55ac9e17ada03bf8bb08fb18679c6d846816f7b95e5e730eba90845dc67c7ac8 \
+                             b67019004d51d8e4c50de2be067bd813d4155986024c78dbd0dde929a79522ae ;;
     esac
 }
 
@@ -635,6 +813,11 @@ refresh_protocol() {
     echo "  Differences (< yours, > shipped); copy the shipped file over yours to take it:"
     diff <(jq -S . "$mine" 2>/dev/null || cat "$mine") <(jq -S . "$shipped") | head -40 | sed 's/^/    /' || true
     return 2
+}
+
+# Did asimov write the pre-commit hook here? Every version it shipped says so
+hook_is_asimovs() {
+    grep -q '^# Generated by: asimov' .git/hooks/pre-commit 2>/dev/null
 }
 
 cmd_migrate() {
@@ -724,8 +907,11 @@ cmd_migrate() {
         [ "$rc" -eq 1 ] || changed=1
     done
 
-    # Install or update the pre-commit hook in a git repo, only when it differs
-    if [ -d .git ] && [ -f "${DATA_DIR}/hooks/pre-commit" ] \
+    # Install or update the pre-commit hook in a git repo, only when it
+    # differs. A hook that is the project's own is never replaced.
+    if [ -e .git/hooks/pre-commit ] && ! hook_is_asimovs; then
+        echo "Note: .git/hooks/pre-commit kept: it is not Asimov's. It does not run Asimov's quality gate or refuse commits during a pause."
+    elif [ -d .git ] && [ -f "${DATA_DIR}/hooks/pre-commit" ] \
         && ! cmp -s "${DATA_DIR}/hooks/pre-commit" .git/hooks/pre-commit; then
         local hook_verb="Updated"
         [ -e .git/hooks/pre-commit ] || hook_verb="Installed"
@@ -756,7 +942,7 @@ cmd_migrate() {
     fi
 
     # Warn about unexpected files
-    local expected="project.yaml roadmap.yaml freshness.json sycophancy.json sprint.json coding-standards.json launch.yaml"
+    local expected="project.yaml roadmap.yaml freshness.json sycophancy.json sprint.json coding-standards.json launch.yaml pause.yaml pauses.yaml"
     local orphans=""
     has_lanes && expected="${expected} roadmap"
     for f in .asimov/*; do
@@ -1295,7 +1481,8 @@ BUILD_LOOP_PROMPT='You are building this project unattended. Nobody will answer 
 3. Commit in small steps. Every commit goes through the pre-commit quality gate (format, lint, 100% coverage). If it fails, fix the code. Never bypass it.
 4. When every deliverable exists and every acceptance criterion has a passing test: set current.status to released in .asimov/roadmap.yaml, add the milestone to CHANGELOG.md, and commit. Do not edit any other part of roadmap.yaml; Asimov moves to the next milestone.
 5. If you cannot continue (a credential you do not have, a contradiction in the specs, a tool you cannot install), write BLOCKED.md in the project root saying exactly what is needed, and stop.
-6. Record every new decision in docs/ASSUMPTIONS.md instead of asking.'
+6. Record every new decision in docs/ASSUMPTIONS.md instead of asking.
+7. A pause wins over all of this. Before each step, if .asimov/pause.yaml or ../.asimov-build/pause.yaml is there, stop.'
 
 # One agent run in a project; prints the run cost in USD (0 if unknown)
 build_agent_turn() {
@@ -1384,6 +1571,11 @@ build_execute() {
         echo "Building ${name} (milestone $((idx + 1)) of ${milestones})..."
 
         while true; do
+            # A pause wins, over the project or over the whole build
+            local held
+            for held in "${dir}/.asimov" "$BUILD_STATE"; do
+                pause_active "$held" && build_stop "${name}: $(pause_summary "$held") (lift it with asimov unpause in ${held%/*})"
+            done
             [ -f "${dir}/BLOCKED.md" ] && build_stop "${name}: the agent is blocked, see ${dir}/BLOCKED.md (delete it once solved)"
             loops="$(pstate_get "$name" loops)"; loops="${loops:-0}"
             stall="$(pstate_get "$name" stall)"; stall="${stall:-0}"
@@ -1543,6 +1735,8 @@ build_preflight() {
 # Run the build from whatever phase state.yaml records
 build_continue() {
     local phase
+    # The phase is kept, so asimov resume goes on from it once it is lifted
+    pause_active "$BUILD_STATE" && build_fail "$(pause_summary "$BUILD_STATE"). Lift it with asimov unpause in ${BUILD_DIR}, then asimov resume."
     phase="$(state_get phase)"
     case "$phase" in
         ingested)
@@ -1711,6 +1905,16 @@ st_ok()    { printf '  ok    %s\n' "$1"; }
 st_warn()  { printf '  !     %s\n' "$1"; STATUS_ISSUES=$((STATUS_ISSUES + 1)); }
 st_info()  { printf '  -     %s\n' "$1"; }
 
+# st_pause folder: the pause there, if any
+st_pause() {
+    [ -e "$1/pause.yaml" ] || return 0
+    if pause_active "$1"; then
+        st_warn "$(pause_summary "$1") (asimov unpause)"
+    else
+        st_info "a pause ended by itself on $(pause_until "$1/pause.yaml") (asimov unpause records it)"
+    fi
+}
+
 cmd_status() {
     echo "asimov ${ASIMOV_VERSION}"
     echo ""
@@ -1771,6 +1975,7 @@ cmd_status() {
     echo ""
     echo "Project:"
     if [ -d .asimov ]; then
+        st_pause .asimov
         local f missing=()
         for f in "${ASIMOV_PROTOCOLS[@]}"; do
             [ -f ".asimov/${f}" ] || missing+=("$f")
@@ -1826,6 +2031,8 @@ cmd_status() {
         if [ -d .git ]; then
             if [ ! -x .git/hooks/pre-commit ]; then
                 st_warn "pre-commit hook not installed (asimov migrate)"
+            elif ! hook_is_asimovs; then
+                st_info "pre-commit hook is the project's own, not Asimov's (it does not refuse commits during a pause)"
             elif [ -f "${DATA_DIR}/hooks/pre-commit" ] && ! cmp -s .git/hooks/pre-commit "${DATA_DIR}/hooks/pre-commit"; then
                 st_warn "pre-commit hook is out of date (asimov migrate)"
             else
@@ -1844,6 +2051,7 @@ cmd_status() {
         phase="$(cfg_get "$sf" '.phase')"
         echo ""
         echo "Build:"
+        st_pause .asimov-build
         st_info "phase: ${phase} (AI: $(cfg_get "$sf" '.ai'))"
         [ "$phase" = "stopped" ] && st_warn "stopped: $(cfg_get "$sf" '.stop_reason') (asimov resume)"
         [ "$phase" = "awaiting_approval" ] && st_info "waiting for: asimov approve"
@@ -1964,6 +2172,8 @@ USAGE:
     asimov build <spec>...  Plan projects from specs, stop for approval, scaffold
     asimov approve [dir]    Approve a build plan, scaffold and build
     asimov resume [dir]     Continue a stopped build (asimov build --help)
+    asimov pause "<reason>"    Pause all work here (--by <name>, --safety, --argus)
+    asimov unpause "<reason>"  Lift the pause and record why
     asimov status       Check tools, config, project and build; list issues
     asimov config ...   Read or change config without editing YAML (asimov config)
     asimov --help       Show this help
@@ -1985,7 +2195,7 @@ LANES (optional; for several sessions working on one project at once):
 PROTOCOLS (Claude: system prompt; Gemini/Codex: first message):
     .asimov/freshness.json          Prefer ref fetch for web content when installed
     .asimov/sycophancy.json         Truth over comfort
-    .asimov/sprint.json             Autonomous mode triggers
+    .asimov/sprint.json             Autonomous mode, until done or paused
     .asimov/coding-standards.json   Code quality principles
 
 QUALITY:
@@ -2005,6 +2215,8 @@ case "${1:-}" in
     build)      shift; cmd_build "$@" ;;
     approve)    shift; cmd_approve "$@" ;;
     resume)     shift; cmd_resume "$@" ;;
+    pause)      shift; cmd_pause "$@" ;;
+    unpause)    shift; cmd_unpause "$@" ;;
     status)     cmd_status ;;
     config)     shift; cmd_config "$@" ;;
     --help|-h)  show_help ;;

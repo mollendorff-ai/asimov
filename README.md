@@ -187,6 +187,35 @@ not a failure: a feature sometimes has to touch a shared file). In a path,
 `*` matches across folders and a path ending in `/` means everything under
 it. Build mode does not use lanes.
 
+## Pause
+
+Anyone, a person or an agent, can pause a project, and a pause wins over
+every other rule, the autonomous sprint included:
+
+```bash
+asimov pause "the figures look wrong" --by Ana   # writes .asimov/pause.yaml
+asimov unpause "checked, they are right"         # lifts it, records why
+```
+
+While it lasts:
+
+- every agent launched with `asimov` is told to stop work. It can still talk
+  and explain itself. A paused project still launches, for that reason;
+- the pre-commit hook refuses every commit but the pause's own;
+- a build stops before its next agent run. In a build folder, `asimov pause`
+  pauses the whole build.
+
+Both commands print the `git` command that shares the pause: other sessions
+see it once it is on the main branch and they fetch it. `--safety` marks a
+safety stop, `--argus` a stop by Argus ([The Oak](#the-oak)). Lifted pauses
+are kept in `.asimov/pauses.yaml`. The files are committed with the project,
+so write nothing private in them.
+
+What a pause cannot do: it does not interrupt an agent in the middle of a
+step, it relies on the agent checking, and it does not reach a session that
+was not started with `asimov` unless the project's own rules (`AGENTS.md`)
+say to look for `.asimov/pause.yaml`.
+
 ## Build mode
 
 `asimov build` turns specs into finished local git repos, unattended:
@@ -234,6 +263,7 @@ continues, when any of these is hit:
 - `--stall` runs in a row with no new commit, or that many quality gate
   failures in a row on the committed code (default 3)
 - the agent writes `BLOCKED.md` saying what it needs
+- someone calls a [pause](#pause)
 
 After you approve the plan and before the first build run, Asimov checks
 that the quality gate's tools for each project's stack are installed (for
@@ -312,7 +342,7 @@ command your user can. Sandbox only.
 | -------- | ------- |
 | `freshness.json` | Prefer `ref fetch` for web pages when [ref][ref] is installed |
 | `sycophancy.json` | Accuracy over comfort |
-| `sprint.json` | Status `autonomous`: work until deliverables are done |
+| `sprint.json` | Status `autonomous`: work until deliverables are done, or a pause |
 | `coding-standards.json` | Readable code, tests as docs, zero warnings |
 
 After `asimov update`, run `asimov migrate` in each project to bring its
@@ -350,7 +380,8 @@ fail, the agent has to fix the code. In interactive mode that notice is all
 that stops an agent from committing with `--no-verify`; build mode re-runs
 the gate itself before a milestone counts. The hook lives in `.git/hooks/`, so
 run `asimov init` or `asimov migrate` in each clone, and `asimov migrate`
-after `asimov update` to refresh it.
+after `asimov update` to refresh it. `asimov migrate` never replaces a
+pre-commit hook that Asimov did not write.
 
 ## Development
 
