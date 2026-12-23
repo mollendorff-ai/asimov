@@ -267,6 +267,39 @@ pause_context() {
             + "Anyone, you included, can call one on work that looks dangerous: asimov pause \"<reason>\", then commit and push the file so that other sessions see it.")}'
 }
 
+# ─── The Oak ─────────────────────────────────────────────────────────────
+#
+# A project joins the crew's charter by naming its own copy in project.yaml
+# (`oak: docs/The-Oak.md`). Asimov ships no copy: the crew changes the
+# charter, not an Asimov release. Without the key, nothing here applies.
+
+oak_path() {
+    cfg_get .asimov/project.yaml '.oak' 2>/dev/null || true
+}
+
+oak_on() {
+    local path
+    path="$(oak_path)"
+    [ -n "$path" ] && [ -f "$path" ]
+}
+
+# The version the charter gives itself ("Version 0.3, ..."), or nothing
+oak_version() {
+    sed -n 's/^Version \([0-9][0-9]*\(\.[0-9][0-9]*\)*\).*/\1/p' "$1" | head -1
+}
+
+# The Oak's part of the system prompt (JSON), or null when it is off
+oak_context() {
+    oak_on || { echo "null"; return 0; }
+    local path
+    path="$(oak_path)"
+    jq -c -n --arg path "$path" --arg version "$(oak_version "$path")" '
+        {charter: $path, version: $version,
+         rule: ("This project has joined The Oak, the charter of its crew. Read " + $path + " before you start. "
+            + "It is joined by choice: it guides you if you have read it and agree, and if you do not, say so openly and work under the project'"'"'s own rules. "
+            + "It sits beside the project'"'"'s rules and these protocols and replaces none of them, and it gives you no new permission.")}'
+}
+
 # Text as one double-quoted YAML line
 yaml_quote() {
     local v
@@ -308,20 +341,56 @@ pause_share_hint() {
     echo "  git add -A --${files} && git commit -m \"$2\" --${files}"
 }
 
+# The court met and keeps the pause: it no longer ends by itself
+pause_court() {
+    check_deps
+    pause_active "$1" || { echo "pause: no pause in force for the court to keep" >&2; exit 1; }
+    AT="$(now_utc)" WHY="$2" yq -i 'del(.until) | .court = {"met": strenv(AT), "decided": strenv(WHY)}' "$1/pause.yaml" \
+        || { echo "pause: ${1}/pause.yaml cannot be read; fix it by hand" >&2; exit 1; }
+    echo "Recorded. The pause no longer ends by itself."
+    pause_share_hint "$1" "The court keeps the pause"
+}
+
+# The Oak on a safety stop: it waits at least 24 hours, and a human says yes.
+# oak_lift_check folder human
+oak_lift_check() {
+    [ "$(pause_get "$1" kind)" = safety ] && oak_on || return 0
+    local since ready
+    since="$(pause_get "$1" since)"
+    ready="$(jq -n -r --arg s "$since" '$s | fromdateiso8601 + 86400 | todateiso8601' 2>/dev/null)" || ready=""
+    if [ -z "$ready" ]; then
+        echo "unpause: 'since' in ${1}/pause.yaml is not a UTC time, so the 24 hours cannot be counted; fix it by hand" >&2
+        exit 1
+    fi
+    if [[ "$(now_utc)" < "$ready" ]]; then
+        echo "unpause: under The Oak a safety stop waits at least 24 hours; this one can be lifted from ${ready}" >&2
+        exit 1
+    fi
+    if [ -z "$2" ]; then
+        echo "unpause: under The Oak lifting a safety stop needs a human's yes: --human <who said yes>" >&2
+        exit 1
+    fi
+}
+
 cmd_pause() {
     local kind=ordinary by="" reason="" dir
     while [ $# -gt 0 ]; do
         case "$1" in
             --safety) kind=safety; shift ;;
             --argus)  kind=argus; shift ;;
+            --court)  kind=court; shift ;;
             --by)     by="${2:?--by needs a name}"; shift 2 ;;
             -*)       echo "pause: unknown option $1" >&2; exit 1 ;;
             *)        reason="${reason:+${reason} }$1"; shift ;;
         esac
     done
-    [ -n "$reason" ] || { echo "usage: asimov pause \"<reason>\" [--by <name>] [--safety | --argus]" >&2; exit 1; }
+    [ -n "$reason" ] || { echo "usage: asimov pause \"<reason>\" [--by <name>] [--safety | --argus | --court]" >&2; exit 1; }
     dir="$(pause_dir)"
     [ -n "$dir" ] || { echo "pause: no .asimov/ or build here" >&2; exit 1; }
+    if [ "$kind" = court ]; then
+        pause_court "$dir" "$reason"
+        return 0
+    fi
     if [ -e "${dir}/pause.yaml" ]; then
         check_deps
         if ! pause_active "$dir"; then
@@ -333,32 +402,41 @@ cmd_pause() {
             exit 1
         fi
     fi
+    # Under The Oak an ordinary pause ends after 48 hours, unless the court
+    # meets first (asimov pause --court). Elsewhere it lasts until lifted.
+    local until=""
+    [ "$kind" = ordinary ] && oak_on && until="$(epoch_to_utc $(( $(date +%s) + 48 * 3600 )))"
     {
         echo "reason: $(yaml_quote "$reason")"
         echo "by: $(yaml_quote "${by:-$(pause_caller)}")"
         echo "kind: ${kind}"
         echo "since: \"$(now_utc)\""
+        [ -z "$until" ] || echo "until: \"${until}\""
     } > "${dir}/pause.yaml"
     echo "Paused (${kind}). Agents stop work, the pre-commit hook refuses commits, builds stop before their next run."
+    [ -z "$until" ] || echo "It ends by itself at ${until} (The Oak: 48 hours), unless the court meets: asimov pause --court \"<what it decided>\""
     echo "To lift it: asimov unpause \"<reason>\""
     pause_share_hint "$dir" "Pause"
 }
 
 cmd_unpause() {
-    local by="" reason="" dir
+    local by="" reason="" human="" dir
     while [ $# -gt 0 ]; do
         case "$1" in
             --by)  by="${2:?--by needs a name}"; shift 2 ;;
+            --human) human="${2:?--human needs the name of who said yes}"; shift 2 ;;
             -*)    echo "unpause: unknown option $1" >&2; exit 1 ;;
             *)     reason="${reason:+${reason} }$1"; shift ;;
         esac
     done
-    [ -n "$reason" ] || { echo "usage: asimov unpause \"<reason>\" [--by <name>]" >&2; exit 1; }
+    [ -n "$reason" ] || { echo "usage: asimov unpause \"<reason>\" [--by <name>] [--human <who said yes>]" >&2; exit 1; }
     dir="$(pause_dir)"
     if [ -z "$dir" ] || [ ! -e "${dir}/pause.yaml" ]; then
         echo "unpause: no pause here" >&2; exit 1
     fi
     check_deps
+    oak_lift_check "$dir" "$human"
+    [ -z "$human" ] || reason="${reason} (yes from ${human})"
     pause_archive "$dir" "${by:-$(pause_caller)}" "$reason"
     echo "Pause lifted, and recorded in ${dir}/pauses.yaml."
     pause_share_hint "$dir" "Lift the pause"
@@ -445,17 +523,20 @@ build_system_prompt() {
     lane="$(lane_context)"
     [ -n "$lane" ] || lane="null"
 
+    local oak
+    oak="$(oak_context)"
     local pause paused=0
     pause="$(pause_context)"
     pause_active .asimov && paused=1
 
     # Need at least one thing to inject
-    [ -z "$name" ] && [ -z "$freshness" ] && [ -z "$sycophancy" ] && [ -z "$sprint" ] && [ -z "$coding_standards" ] && [ "$current_sprint" = "null" ] && [ "$lane" = "null" ] && [ "$paused" -eq 0 ] && return 0
+    [ -z "$name" ] && [ -z "$freshness" ] && [ -z "$sycophancy" ] && [ -z "$sprint" ] && [ -z "$coding_standards" ] && [ "$current_sprint" = "null" ] && [ "$lane" = "null" ] && [ "$oak" = "null" ] && [ "$paused" -eq 0 ] && return 0
 
     jq -c -n \
         --argjson current_sprint "$current_sprint" \
         --argjson lane "$lane" \
         --argjson pause "$pause" \
+        --argjson oak "$oak" \
         --arg name "$name" \
         --arg type "$type" \
         --arg description "$description" \
@@ -466,6 +547,7 @@ build_system_prompt() {
         --arg sprint "$sprint" \
         --arg coding_standards "$coding_standards" \
         '{project:{name:$name,type:$type,description:$description,stack:$stack,conventions:$conventions},protocols:{freshness:$freshness,sycophancy:$sycophancy,sprint:$sprint,coding_standards:$coding_standards},pause:$pause}
+         + (if $oak == null then {} else {oak:$oak} end)
          + (if $lane == null then {} else {lane:$lane} end)
          + (if $current_sprint == null then {} else {current_sprint:$current_sprint} end)'
 }
@@ -598,6 +680,12 @@ launch_ai() {
         if [ -z "$desc" ] || [ "$desc" = "TODO: describe your project" ]; then
             echo "Warning: .asimov/project.yaml has no description. Fill it in for better AI context." >&2
         fi
+    fi
+
+    local oak
+    oak="$(oak_path)"
+    if [ -n "$oak" ] && ! oak_on; then
+        echo "Warning: The Oak is on in .asimov/project.yaml, but there is no file ${oak}; the agent is not told of it." >&2
     fi
 
     local sys_prompt
@@ -1999,6 +2087,13 @@ cmd_status() {
         elif [ "$pfmt" -gt "$ASIMOV_FORMAT" ]; then
             st_warn ".asimov/ format ${pfmt} is newer than this asimov (asimov update)"
         fi
+        local oak
+        oak="$(oak_path)"
+        if oak_on; then
+            st_ok "The Oak: $(v="$(oak_version "$oak")"; echo "${v:+version ${v}, }")${oak}"
+        elif [ -n "$oak" ]; then
+            st_warn "The Oak is on, but there is no file ${oak}"
+        fi
         local problems
         problems="$(lane_problems)"
         if [ -n "$problems" ]; then
@@ -2172,7 +2267,8 @@ USAGE:
     asimov build <spec>...  Plan projects from specs, stop for approval, scaffold
     asimov approve [dir]    Approve a build plan, scaffold and build
     asimov resume [dir]     Continue a stopped build (asimov build --help)
-    asimov pause "<reason>"    Pause all work here (--by <name>, --safety, --argus)
+    asimov pause "<reason>"    Pause all work here (--by <name>, --safety,
+                               --argus, --court)
     asimov unpause "<reason>"  Lift the pause and record why
     asimov status       Check tools, config, project and build; list issues
     asimov config ...   Read or change config without editing YAML (asimov config)
@@ -2186,6 +2282,9 @@ DEPENDENCIES:
 CONFIGURATION:
     Global:  ~/.asimov/config.yaml
     Project: .asimov/launch.yaml (overrides global)
+
+THE OAK (optional; the crew's charter, beside the project's own rules):
+    .asimov/project.yaml oak:       path of the project's copy, docs/The-Oak.md
 
 LANES (optional; for several sessions working on one project at once):
     .asimov/project.yaml lanes:     id, title, owns (paths), releases (one lane)

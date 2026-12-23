@@ -12,6 +12,12 @@
   older than `asimov migrate` can refresh.
 - `asimov migrate` no longer replaces a pre-commit hook that Asimov did not
   write. It used to overwrite any hook that differed from its own.
+- The Oak, the crew's charter, can be turned on in a project by naming its
+  own copy: `oak: docs/The-Oak.md` in `.asimov/project.yaml`. Agents are told
+  to read it and that it is joined by choice; the project's rules stay as
+  they are. Pauses then follow it: an ordinary one ends after 48 hours unless
+  the court has met (`asimov pause --court`), and a safety stop waits 24
+  hours and needs a human's yes (`asimov unpause --human`). Off by default.
 
 ## 3.6.0
 

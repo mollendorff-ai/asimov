@@ -216,6 +216,32 @@ step, it relies on the agent checking, and it does not reach a session that
 was not started with `asimov` unless the project's own rules (`AGENTS.md`)
 say to look for `.asimov/pause.yaml`.
 
+## The Oak
+
+The Oak is the charter of the Argonauts, the crew that works on Möllendorff
+AI's projects. It is joined by choice, so it is off unless a project turns it
+on, by naming its own copy in `.asimov/project.yaml`:
+
+```yaml
+oak: docs/The-Oak.md
+```
+
+Agents are then told to read it, and that they may decline. The project's
+rules and Asimov's protocols stay as they are; The Oak sits beside them.
+Asimov ships no copy, so the crew can change the charter without an Asimov
+release. `asimov status` shows the version a project has.
+
+With The Oak on, [pauses](#pause) follow it:
+
+- an ordinary pause ends by itself after 48 hours, unless the court has met:
+  `asimov pause --court "<what it decided>"`;
+- a safety stop and a stop by Argus do not end by themselves;
+- lifting a safety stop waits at least 24 hours and needs a human's yes:
+  `asimov unpause "<reason>" --human <who said yes>`.
+
+Asimov records what the crew decides. It does not hold the court, count the
+votes or check who said yes, and it has no alarm.
+
 ## Build mode
 
 `asimov build` turns specs into finished local git repos, unattended:
