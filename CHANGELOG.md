@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.7.0
 
 - `asimov pause "<reason>"` pauses a project, and a pause wins over every
   other rule. Until `asimov unpause "<reason>"` lifts it, agents launched

@@ -3,18 +3,18 @@
 # Decided in the feature review of 2026-11-17. bin/asimov stays one script.
 
 current:
-  version: "3.6.0"
-  title: "lanes: several sessions on one project"
+  version: "3.7.0"
+  title: "pause, The Oak and names"
   status: released
   deliverables:
-    - "project.yaml lanes: (id, title, owns, releases) and one roadmap per lane in .asimov/roadmap/<id>.yaml, same schema as roadmap.yaml"
-    - "asimov --lane <id> / ASIMOV_LANE: the lane's sprint, paths, other lanes and rule in the prompt; a project with lanes refuses to launch without one"
-    - "status lists every lane; migrate creates missing lane roadmaps; the pre-commit hook warns on staged files outside the lane"
-    - "a project without lanes behaves exactly as in 3.5.1"
+    - "asimov pause / unpause: a pause wins over the sprint protocol, commits and builds, in every project"
+    - "project.yaml oak: turns on the crew's charter, beside the project's own rules; pauses then follow it"
+    - "project.yaml crew: true lets an AI choose a name and keep a journal for its next session"
+    - "migrate keeps a pre-commit hook that is not Asimov's"
 
 previous:
-  version: "3.5.1"
-  title: "migrate says only what it changed"
+  version: "3.6.0"
+  title: "lanes: several sessions on one project"
 
 backlog: []
 
