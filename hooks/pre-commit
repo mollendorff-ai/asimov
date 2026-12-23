@@ -125,7 +125,7 @@ if [ -n "${ASIMOV_LANE:-}" ] && [ -n "${top:-}" ] && [ -f .asimov/project.yaml ]
         echo ""
     elif [ -n "$(yq -r "(.lanes // [])[] | select(.id == \"${ASIMOV_LANE}\") | .id" .asimov/project.yaml 2>/dev/null)" ]; then
         lane_paths="$(yq -r "(.lanes[] | select(.id == \"${ASIMOV_LANE}\") | .owns // [])[], (.shared // [])[]" .asimov/project.yaml 2>/dev/null)"
-        lane_paths="${lane_paths}"$'\n'".asimov/roadmap/"$'\n'".asimov/pause.yaml"$'\n'".asimov/pauses.yaml"
+        lane_paths="${lane_paths}"$'\n'".asimov/roadmap/"$'\n'".asimov/pause.yaml"$'\n'".asimov/pauses.yaml"$'\n'".asimov/crew/"
         outside=""
         while IFS= read -r staged; do
             [ -n "$staged" ] || continue
